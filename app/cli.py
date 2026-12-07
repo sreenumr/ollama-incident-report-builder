@@ -10,10 +10,6 @@ from cache import build_cache_key, get_cached_report, set_cached_report
 app = typer.Typer()
 
 @app.command()
-def hello():
-    print("Incident doc builder AI Status : OK")
-
-@app.command()
 def init():
     init_db()
     print("DB initialised")
@@ -41,7 +37,7 @@ def generate(incident_id: str):
     #Timeline to text
     lines = []
     for ts, source, author, event_type, content in rows:
-        lines.append(f"{ts}[{source}]{author}{event_type}:{content}")
+        lines.append(f"{ts} [{source}] {author} ({event_type}): {content}")
 
     timeline_text = "\n".join(lines)
 
@@ -94,7 +90,7 @@ def register_incident(incident_id:str, repo:str, branch:str, start:str, end:str)
 def ingest_repo(incident_id:str):
     from repo_context import ingest_repo_context
     ingest_repo_context(incident_id)
-    print("Repo context ingested Succesfully!")
+    print("Repo context ingested successfully!")
 
 if __name__ == "__main__":
     app()

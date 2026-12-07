@@ -1,7 +1,12 @@
+import os
 import redis
 import hashlib
 
-r = redis.Redis(host="localhost", port=6379, decode_responses=True)
+r = redis.Redis(
+    host=os.getenv("REDIS_HOST", "localhost"),
+    port=int(os.getenv("REDIS_PORT", "6379")),
+    decode_responses=True,
+)
 
 def build_cache_key(incident_id: str, timeline_text: str, repo_context: str) -> str:
     fingerprint = hashlib.sha256(

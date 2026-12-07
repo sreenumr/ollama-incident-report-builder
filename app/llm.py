@@ -1,10 +1,12 @@
+import os
+import json
+import requests
 from schemas import Report
-import requests,json
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "qwen2.5-coder:3b"
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
+MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5-coder:3b")
 
-def generate_report(timeline_text : str) -> Report:
+def generate_report(incident_data : str) -> Report:
 
     prompt = f"""
         You are a senior DevOps Engineer writing a post-incident report.
@@ -23,7 +25,7 @@ def generate_report(timeline_text : str) -> Report:
         - Do not wrap in markdown.
 
         Incident data (timeline and any repository changes in the incident window):
-    {timeline_text}
+    {incident_data}
 
         If code changes are mentioned in the incident data,
         include them explicitly in the root_cause section when relevant.
@@ -34,6 +36,8 @@ def generate_report(timeline_text : str) -> Report:
         "model": MODEL,
         "prompt": prompt,
         "stream": False,
+        #Ask Ollama to constrain the output to valid JSON
+        "format": "json",
     }
 
     resp = requests.post(OLLAMA_URL, json=payload, timeout=300)
@@ -42,17 +46,9 @@ def generate_report(timeline_text : str) -> Report:
     data = resp.json()
 
     raw = data.get("response", "").strip()
-    if raw.startswith("```"):
-        raw = raw.strip("`")
-        raw = raw.replace("json", "", 1).strip()
-
-    raw = raw.replace("```", "").strip()
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as e:
         raise RuntimeError(f"LLM did not return valid JSON:\n{raw}") from e
 
     return Report(**parsed)
-
-def generate_blog_post(timeline_text : str)-> None:
-    pass

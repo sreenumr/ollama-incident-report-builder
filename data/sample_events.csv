@@ -1,0 +1,5 @@
+incident_id,timestamp,source,author,event_type,content
+INC-1,2026-02-01 14:01:00,monitoring,system,alert,High error rate detected
+INC-1,2026-02-01 14:03:00,deploy,ci,deploy,New version deployed
+INC-1,2026-02-01 14:05:00,chat,alice,comment,Users reporting 500 errors
+INC-1,2026-02-01 14:20:00,chat,bob,fix,Rollback applied

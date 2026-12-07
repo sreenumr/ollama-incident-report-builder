@@ -18,4 +18,4 @@ def ingest_csv(path : str):
         row["event_type"],
         row["content"],
          ),)
-    conn. close()
+    conn.close()

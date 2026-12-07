@@ -1,6 +1,7 @@
+import os
 import duckdb
 
-DB_PATH = "incident.db"
+DB_PATH = os.getenv("INCIDENT_DB_PATH", "incident.db")
 
 def get_connection():
     return duckdb.connect(DB_PATH)

@@ -27,9 +27,10 @@ Thumbs.db
 *.db
 *.duckdb
 
-#CSV Files
-data/
+#CSV Files (keep the bundled sample data)
+data/*
 *.csv
+!data/sample_events.csv
 
 # Logs / reports / generated artifacts
 reports/
