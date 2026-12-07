@@ -27,12 +27,24 @@ def timeline(incident_id: str):
 
 @app.command()
 def generate(incident_id: str):
-    
+    try:
+        path, _, cached = create_report(incident_id)
+    except ValueError as e:
+        print(e)
+        raise typer.Exit(code=1)
+
+    if cached:
+        print("Cache hit — using cached report")
+    print(f"Report generated at {path} for incident {incident_id}")
+
+def create_report(incident_id: str):
+    """Generate (or load from cache) the report for an incident and save it.
+    Shared by the CLI and the MCP server. Returns (path, markdown, cached)."""
+
     #Get timeline
     rows = get_timeline(incident_id)
     if not rows:
-        print(f"No events found for incident {incident_id}")
-        raise typer.Exit(code=1)
+        raise ValueError(f"No events found for incident {incident_id}")
 
     #Timeline to text
     lines = []
@@ -49,7 +61,6 @@ def generate(incident_id: str):
 
     cached = get_cached_report(cache_key)
     if cached:
-        print("Cache hit — using cached report")
         md = cached
     else:
         report = generate_report(full_input)
@@ -74,7 +85,7 @@ def generate(incident_id: str):
     with open(path, "w", encoding="utf-8") as f:
         f.write(md)
 
-    print(f"Report generated at {path} for incident {incident_id}")
+    return path, md, bool(cached)
 
 @app.command()
 def register_incident(incident_id:str, repo:str, branch:str, start:str, end:str):

@@ -6,11 +6,11 @@ This document describes what the Incident Report Builder does, how it is put tog
 
 After a production incident, an engineer usually writes a postmortem (also called an RCA, root cause analysis): what happened, who was affected, why it happened and what to do next. The raw material is scattered: monitoring alerts, deploy logs, chat messages, and the code changes that went out around the time of the incident. Putting it together by hand is slow.
 
-This tool collects that material in one place and uses a **locally hosted LLM** to draft the postmortem. Running the model locally (via [Ollama](https://ollama.com)) means incident data, which is often sensitive, never leaves the machine.
+This tool collects that material in one place and uses a **locally hosted LLM** to draft the postmortem. Running the model locally (via [Ollama](https://ollama.com)) means incident data, which is often sensitive, never leaves the machine when the tool is used from the CLI.
 
 **What it is:** a deterministic pipeline with a single LLM step. The code decides what data to collect and how to build the prompt. The LLM only writes the report.
 
-**What it is not:** an autonomous agent. The model does not choose actions, call tools or iterate.
+**What it is not:** an autonomous agent. The local model does not choose actions, call tools or iterate. However, the tool can be *driven by* an agent: its MCP server (section 6) lets an AI assistant decide which incident data to look at and when to generate a report.
 
 ## 2. High-level design
 
@@ -31,7 +31,7 @@ flowchart LR
     MD --> CACHE
 ```
 
-The tool is a command-line application ([Typer](https://typer.tiangolo.com)). Each command is one stage of the workflow, and DuckDB holds the state between commands.
+The tool has two interfaces over the same code and database: a command-line application ([Typer](https://typer.tiangolo.com)) and an MCP server ([FastMCP](https://gofastmcp.com), see section 6). Each CLI command is one stage of the workflow, and DuckDB holds the state between commands.
 
 | Stage | Command | Reads | Writes |
 | --- | --- | --- | --- |
@@ -46,7 +46,8 @@ The tool is a command-line application ([Typer](https://typer.tiangolo.com)). Ea
 
 | Module | Responsibility |
 | --- | --- |
-| `app/cli.py` | CLI entry point; one function per command; orchestrates the `generate` flow |
+| `app/cli.py` | CLI entry point; one function per command. `create_report()` holds the report-generation flow, shared with the MCP server |
+| `app/mcp_server.py` | FastMCP server exposing incident data and report generation as MCP tools |
 | `app/db.py` | DuckDB connection and schema creation |
 | `app/ingest.py` | Loads event rows from a CSV (pandas) into `events` |
 | `app/timeline.py` | Returns an incident's events in time order |
@@ -170,7 +171,40 @@ Keeping the LLM's output as structured data, and rendering Markdown in code, mea
 
 The cache key is `incident:<id>:<sha256 of timeline + repo context>`. If the incident's data changes, the hash changes and a new report is generated. Entries expire after one hour. If Redis is not reachable, the cache is skipped and generation proceeds normally.
 
-## 6. Design decisions
+## 6. MCP interface
+
+`app/mcp_server.py` is a [FastMCP](https://gofastmcp.com) server that exposes the project to AI assistants over the [Model Context Protocol](https://modelcontextprotocol.io) (stdio transport). It is a thin layer: every tool calls the same functions as the CLI.
+
+```mermaid
+flowchart LR
+    AI[AI assistant or IDE<br/>any MCP client] <-->|MCP over stdio| SRV[mcp_server.py]
+    SRV --> TL[timeline.py]
+    SRV --> RC[repo_context.py]
+    SRV -->|create_report| GEN[report generation<br/>same flow as CLI]
+    TL --> DB[(DuckDB)]
+    RC --> DB
+    GEN --> DB
+    GEN --> LLM[Ollama]
+```
+
+| Tool | Backed by | Returns |
+| --- | --- | --- |
+| `list_incidents` | SQL over `events` and `incidents` | Incident IDs, event counts, registration details |
+| `get_timeline` | `timeline.get_timeline` | Events as structured records |
+| `get_repo_changes` | `repo_context.build_repo_context` | Commit and file summary text |
+| `get_report` | `reports` table | Latest report Markdown |
+| `generate_report` | `cli.create_report` | Report Markdown, file path, whether it came from cache |
+
+**Division of work.** Loading data (CSV, git) stays in the CLI; the MCP tools are for reading data and generating reports. The assistant decides which tools to call and in what order, for example reading the timeline, checking the commits, then generating or fetching the report, so the investigation becomes an agent loop with this project as its toolset. The report itself is still written by the local Ollama model.
+
+**Implementation notes.**
+- The server changes its working directory to the project root on start-up, so `incident.db` and `reports/` resolve the same way as for the CLI, wherever the client launches it.
+- With stdio transport, stdout carries the protocol, so diagnostic messages (for example "Redis unavailable") go to stderr.
+- Errors such as an unknown incident are raised as exceptions, which FastMCP returns to the client as tool errors.
+
+**Privacy.** Whatever a tool returns is sent to the connected assistant. If that assistant runs on a hosted model, incident data leaves the machine, unlike CLI-only use.
+
+## 7. Design decisions
 
 | Decision | Rationale | Trade-off |
 | --- | --- | --- |
@@ -179,9 +213,10 @@ The cache key is `incident:<id>:<sha256 of timeline + repo context>`. If the inc
 | **Redis cache** | LLM calls take seconds to minutes; re-running `generate` on unchanged data should be instant. | Needs a separate server. For a single-user local tool, a cache table in DuckDB would be simpler. Redis is optional for this reason. |
 | **Structured JSON + Pydantic** | Predictable report sections; failures are detected rather than silently producing bad output. | The model can still produce valid JSON with wrong content; validation checks shape, not truth. |
 | **Git as a context source** | Many incidents are caused by a recent change; giving the model the commits and files changed in the incident window lets it link symptoms to causes. | Only commit messages and file names are included, not diffs, to keep the prompt small. |
+| **MCP server alongside the CLI** | Lets AI assistants query incidents and trigger reports with no extra integration code; FastMCP builds tool schemas from type hints and docstrings. Reuses the existing functions, so there is one implementation. | Tool output goes to whichever assistant is connected; long LLM calls can hit client timeouts. |
 | **CLI with separate stages** | Each stage can be run, inspected (`timeline`) and repeated independently. | More commands to run than a single "do everything" command. |
 
-## 7. Configuration
+## 8. Configuration
 
 Settings are read from environment variables, with defaults for local use:
 
@@ -194,19 +229,20 @@ Settings are read from environment variables, with defaults for local use:
 
 Switching to another Ollama model or server needs only these variables. Switching to a different LLM provider (for example an OpenAI-compatible API) means changing `generate_report` in `llm.py`, since the request format and JSON mode are Ollama-specific. No other module depends on the provider.
 
-## 8. Limitations
+## 9. Limitations
 
 - **Accuracy:** the report is a draft. Small models can misattribute root causes, especially when unrelated commits fall inside the incident window.
 - **Input formats:** events must be in the six-column CSV format. There is no direct integration with ticketing or alerting systems yet.
 - **Duplicates:** `ingest` and `ingest-repo` append rows; running them twice duplicates data.
 - **Cache key:** the key does not include the model name, so changing `OLLAMA_MODEL` within an hour can return the previous model's cached report.
 - **Time zones:** incident windows are passed to `git log --since/--until`, which interprets them in the machine's local time zone.
+- **MCP timeouts:** `generate_report` can take longer than some MCP clients wait for a tool call.
 - **No timeline section:** the timeline is sent to the LLM but not reproduced in the generated report.
 
-## 9. Possible extensions
+## 10. Possible extensions
 
 - Importers for ticketing and alerting platforms (e.g. Jira CSV export or REST API).
 - A timeline section in the generated report.
 - Support for any OpenAI-compatible LLM endpoint.
-- An MCP server exposing the stored incident data as tools, so AI assistants can query it.
+- MCP tools for loading data (ingesting CSVs and repositories), not just reading it.
 - Automated tests and CI.

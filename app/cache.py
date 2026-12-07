@@ -1,4 +1,5 @@
 import os
+import sys
 import redis
 import hashlib
 
@@ -20,7 +21,8 @@ def get_cached_report(key: str):
     try:
         return r.get(key)
     except redis.exceptions.RedisError:
-        print("Redis unavailable — skipping cache")
+        #stderr, not stdout: stdout carries the protocol when running as an MCP server
+        print("Redis unavailable — skipping cache", file=sys.stderr)
         return None
 
 def set_cached_report(key: str, report: str, ttl=3600):
