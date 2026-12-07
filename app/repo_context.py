@@ -1,17 +1,23 @@
 import subprocess
+from datetime import datetime, timezone
 from db import get_connection
 
 def ingest_repo_context(incident_id:str):
     conn = get_connection()
+    try:
+        _ingest_commits(conn, incident_id)
+    finally:
+        conn.close()
 
-    incident = conn.execute("""
-"SELECT repo_path, branch, start_time, end_time FROM incidents WHERE incident_id = ?",
-""",(incident_id)
+def _ingest_commits(conn, incident_id:str):
+    incident = conn.execute(
+        "SELECT repo_path, branch, start_time, end_time FROM incidents WHERE incident_id = ?",
+        (incident_id,)
     ).fetchone()
 
     if not incident:
         raise ValueError(f"Incident {incident_id} Not Registered")
-    
+
     repo_path,branch,start_time,end_time = incident
 
     #cmd to get commits
@@ -22,12 +28,13 @@ def ingest_repo_context(incident_id:str):
         "log",
         f"--since={start_time}",
         f"--until={end_time}",
-        "--pretty=format:%H|%an|%ad|%s",
-        "--date=iso",
+        "--pretty=format:%H|%an|%at|%s",
         branch
     ]
 
     result = subprocess.run(cmd,capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"git log failed for {repo_path} ({branch}):\n{result.stderr.strip()}")
     lines = result.stdout.splitlines()
 
     for line in lines:
@@ -35,14 +42,16 @@ def ingest_repo_context(incident_id:str):
         if len(parts) !=4:
             continue
 
-        commit_hash,author,timestamp,message = parts
+        commit_hash,author,unix_ts,message = parts
+        #Store as naive UTC, since the commits.timestamp column is TIMESTAMP (no timezone)
+        timestamp = datetime.fromtimestamp(int(unix_ts), tz=timezone.utc).replace(tzinfo=None)
         conn.execute("INSERT INTO commits VALUES (?,?,?,?,?)",(commit_hash,incident_id,author,timestamp,message))
 
         #Changed files for this incident
         files_cmd = [
             "git",
             "-C",
-            "repo_path",
+            repo_path,
             "show",
             "--name-only",
             "--pretty=",
@@ -50,12 +59,13 @@ def ingest_repo_context(incident_id:str):
         ]
 
         files_result = subprocess.run(files_cmd, capture_output=True, text=True)
+        if files_result.returncode != 0:
+            raise RuntimeError(f"git show failed for commit {commit_hash}:\n{files_result.stderr.strip()}")
         for file in files_result.stdout.splitlines():
             if file.strip():
                 conn.execute(
                     "INSERT INTO commit_files VALUES (?,?)",(commit_hash, file.strip())
                 )
-        conn.close()
 
 def build_repo_context(incident_id: str) -> str:
     con = get_connection()

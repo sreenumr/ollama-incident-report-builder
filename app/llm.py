@@ -22,10 +22,10 @@ def generate_report(timeline_text : str) -> Report:
         - Do not include any text outside the JSON.
         - Do not wrap in markdown.
 
-        Timeline:
+        Incident data (timeline and any repository changes in the incident window):
     {timeline_text}
 
-        If code changes are mentioned in the timeline,
+        If code changes are mentioned in the incident data,
         include them explicitly in the root_cause section when relevant.
         Explain how the change relates to the observed errors.
     """

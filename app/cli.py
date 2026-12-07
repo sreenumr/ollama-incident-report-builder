@@ -1,10 +1,10 @@
-import typer,uuid
+import os,typer,uuid
 from db import init_db,get_connection
 from ingest import ingest_csv
 from timeline import get_timeline
 from llm import generate_report
 from render import render_markdown
-from datetime import datetime
+from datetime import datetime, timezone
 from repo_context import build_repo_context
 from cache import build_cache_key, get_cached_report, set_cached_report
 app = typer.Typer()
@@ -36,6 +36,7 @@ def generate(incident_id: str):
     rows = get_timeline(incident_id)
     if not rows:
         print(f"No events found for incident {incident_id}")
+        raise typer.Exit(code=1)
 
     #Timeline to text
     lines = []
@@ -46,36 +47,34 @@ def generate(incident_id: str):
 
     #Call LLM
     repo_context = build_repo_context(incident_id)
-    full_input = f"""
-    Incident Timeline:
-    {timeline_text}
+    full_input = f"Incident Timeline:\n{timeline_text}\n\n{repo_context}"
 
-    {repo_context}
-    """
-    
     cache_key = build_cache_key(incident_id, timeline_text, repo_context)
 
     cached = get_cached_report(cache_key)
     if cached:
-        print("Cache hit — returning cached report")
-        print(cached)
-        return
+        print("Cache hit — using cached report")
+        md = cached
+    else:
+        report = generate_report(full_input)
+        #Render .md
+        md = render_markdown(report, incident_id)
+        set_cached_report(cache_key, md)
+        #Save to DuckDB
+        conn = get_connection()
+        try:
+            conn.execute("""
+                INSERT INTO reports VALUES (?,?,?,?)
+            """,(str(uuid.uuid4()),
+                 incident_id,
+                 datetime.now(timezone.utc).replace(tzinfo=None),
+                 md,))
+        finally:
+            conn.close()
 
-    report = generate_report(timeline_text)
-    #Render .md
-    md = render_markdown(report, incident_id)
-    set_cached_report(cache_key, md)
-    #Save to DuckDB
-    conn = get_connection()
-    conn.execute("""
-        INSERT INTO reports VALUES (?,?,?,?)
-""",(  str(uuid.uuid4()),
-            incident_id,
-            datetime.utcnow(),
-            md,))
-    
-        #Write to .md file
-    path = f"reports/{incident_id}"
+    #Write to .md file
+    os.makedirs("reports", exist_ok=True)
+    path = os.path.join("reports", f"{incident_id}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(md)
 
