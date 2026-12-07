@@ -178,7 +178,3 @@ data/
 - Report quality depends on the model. Small local models can misattribute root causes, so always review a generated report before sharing it.
 - Incident time windows are passed to `git log --since/--until` and interpreted in your local timezone.
 - `ingest` and `ingest-repo` append rows: running them twice for the same incident creates duplicate events or commits.
-
-## License
-
-[MIT](LICENSE)
