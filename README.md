@@ -16,6 +16,8 @@ Generate post-incident reports (postmortems) from an incident timeline and the g
 3. **Ingest repository changes:** commits made in that window, and the files each one changed, are pulled with `git log` / `git show`.
 4. **Generate:** the timeline and the repository changes are sent to a local Ollama model, which returns a structured report (summary, impact, root cause, contributing factors, action items). The report is rendered to Markdown, saved in DuckDB and written to `reports/<incident-id>.md`.
 
+For the design, data model and reasoning behind it, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 If Redis is running, generated reports are cached: running `generate` again with unchanged inputs skips the LLM call. Without Redis, everything still works; caching is just skipped.
 
 ## Requirements
